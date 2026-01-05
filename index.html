@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Precision Portfolio Rebalancer</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, sans-serif; max-width: 800px; margin: 20px auto; padding: 15px; background: #f4f6f9; color: #1c1e21; }
+        
+        /* Main Layout */
+        .controls { background: white; padding: 25px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
+        
+        /* Asset Rows - Desktop Default */
+        .asset-row { 
+            background: #ffffff; 
+            padding: 12px; 
+            border: 1px solid #e0e0e0; 
+            border-radius: 8px; 
+            margin-bottom: 10px; 
+            display: grid; 
+            grid-template-columns: 1.5fr 1.5fr 1fr auto; 
+            gap: 10px; 
+            align-items: center; 
+        }
+        .row-header { 
+            display: grid; 
+            grid-template-columns: 1.5fr 1.5fr 1fr auto; 
+            gap: 10px; 
+            padding: 0 10px 5px 10px; 
+            font-size: 0.75rem; 
+            color: #65676b; 
+            font-weight: bold; 
+        }
+        
+        input { padding: 10px; border: 1px solid #ddd; border-radius: 6px; font-size: 16px; width: 100%; box-sizing: border-box; }
+        .ticker { text-transform: uppercase; font-weight: 600; }
+        .pct-input { text-align: center; font-weight: bold; color: #007bff; }
+        
+        .status-bar { padding: 10px; border-radius: 6px; margin-top: 10px; font-weight: bold; text-align: center; background: #eee; border: 1px solid #ddd; }
+        .valid { background: #d4edda; color: #155724; border-color: #c3e6cb; }
+        .invalid { background: #f8d7da; color: #721c24; border-color: #f5c6cb; }
+
+        .btn-add { background: #6c757d; color: white; width: 100%; margin: 10px 0; border: none; padding: 12px; border-radius: 6px; cursor: pointer; font-weight: 600; }
+        .btn-calc { background: #28a745; color: white; width: 100%; font-size: 1.1rem; padding: 16px; border: none; border-radius: 6px; cursor: pointer; margin-top: 10px; }
+        .btn-remove { background: #fff1f0; color: #dc3545; border: 1px solid #dc3545; border-radius: 6px; padding: 8px 12px; cursor: pointer; }
+
+        #results { margin-top: 20px; padding: 20px; background: #24292e; color: #e1e4e8; border-radius: 8px; }
+        .summary-item { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #3e444a; }
+        .summary-item:last-child { border-bottom: none; }
+
+        /* NARROW IPHONES (Stacked Layout) */
+        @media (max-width: 480px) {
+            .row-header { display: none; }
+            .asset-row {
+                grid-template-columns: 1fr 1fr;
+                grid-template-areas: 
+                    "ticker target"
+                    "current remove";
+                gap: 12px;
+                padding: 15px;
+            }
+            .ticker { grid-area: ticker; }
+            .amount-wrapper { grid-area: current; }
+            .pct-wrapper { grid-area: target; }
+            .btn-remove { grid-area: remove; width: 100%; }
+            .input-group::before {
+                content: attr(data-label);
+                display: block;
+                font-size: 10px;
+                text-transform: uppercase;
+                color: #888;
+                margin-bottom: 4px;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <h2 style="text-align: center;">Portfolio Rebalancer</h2>
+    
+    <div class="controls">
+        <div class="row-header">
+            <span>Ticker</span>
+            <span>Current $</span>
+            <span>Target %</span>
+            <span></span>
+        </div>
+        <div id="asset-list"></div>
+        <button class="btn-add" onclick="addAsset()">+ Add Asset</button>
+
+        <div id="total-status" class="status-bar">Total Allocation: 0%</div>
+
+        <div style="margin-top:20px; padding: 15px; background: #f8f9fa; border-radius: 8px; border: 1px solid #dee2e6;">
+            <label style="font-size: 0.9rem; font-weight: bold;">New Contribution ($):</label>
+            <input type="number" id="contribution" step="any" value="200.00" style="margin-top:8px" oninput="calculate()">
+        </div>
+        
+        <button id="calc-btn" class="btn-calc" onclick="calculate()">Calculate Rebalance</button>
+        <div id="results">Enter allocations to see the plan.</div>
+    </div>
+
+    <script>
+        let assets = JSON.parse(localStorage.getItem('portfolioData_v5')) || [
+            { ticker: 'VOO', current: 0, targetP: 60 },
+            { ticker: 'VXUS', current: 0, targetP: 30 },
+            { ticker: 'AVUV', current: 0, targetP: 10 }
+        ];
+
+        function init() {
+            renderList();
+            calculate();
+        }
+
+        function renderList() {
+            const list = document.getElementById('asset-list');
+            list.innerHTML = '';
+            assets.forEach((asset, index) => {
+                const row = document.createElement('div');
+                row.className = 'asset-row';
+                row.innerHTML = `
+                    <div class="input-group ticker" data-label="Ticker">
+                        <input type="text" value="${asset.ticker}" oninput="updateData(${index}, 'ticker', this.value)" placeholder="e.g. VOO">
+                    </div>
+                    <div class="input-group amount-wrapper" data-label="Current $">
+                        <input type="number" step="any" value="${asset.current}" oninput="updateData(${index}, 'current', this.value)">
+                    </div>
+                    <div class="input-group pct-wrapper" data-label="Target %">
+                        <input type="number" step="any" class="pct-input" value="${asset.targetP}" oninput="updateData(${index}, 'targetP', this.value)">
+                    </div>
+                    <button class="btn-remove" onclick="removeAsset(${index})">Remove</button>
+                `;
+                list.appendChild(row);
+            });
+            updateUI();
+        }
+
+        function updateData(index, key, val) {
+            if (key === 'ticker') {
+                assets[index][key] = val;
+            } else {
+                assets[index][key] = parseFloat(val) || 0;
+            }
+            save();
+            updateUI();
+        }
+
+        function updateUI() {
+            const totalPct = assets.reduce((s, a) => s + a.targetP, 0);
+            const displayPct = Number(totalPct.toFixed(4));
+            const status = document.getElementById('total-status');
+            const calcBtn = document.getElementById('calc-btn');
+            
+            status.innerText = `Total: ${displayPct}%`;
+            
+            if (Math.abs(totalPct - 100) < 0.0001) {
+                status.className = 'status-bar valid';
+                calcBtn.disabled = false;
+                calculate();
+            } else {
+                status.className = 'status-bar invalid';
+                calcBtn.disabled = true;
+                document.getElementById('results').innerHTML = `Target % must equal 100%`;
+            }
+        }
+
+        function addAsset() {
+            assets.push({ ticker: '', current: 0, targetP: 0 });
+            renderList();
+        }
+
+        function removeAsset(index) {
+            assets.splice(index, 1);
+            renderList();
+        }
+
+        function save() {
+            localStorage.setItem('portfolioData_v5', JSON.stringify(assets));
+        }
+
+        function calculate() {
+            const cash = parseFloat(document.getElementById('contribution').value) || 0;
+            const currentTotal = assets.reduce((s, a) => s + a.current, 0);
+            const newTotal = currentTotal + cash;
+            
+            let html = "<h3 style='margin-top:0'>Investment Plan:</h3>";
+
+            assets.forEach((a, i) => {
+                const targetVal = (a.targetP / 100) * newTotal;
+                let buyAmount = Math.max(0, targetVal - a.current);
+                
+                // Scale if total buys > cash
+                const totalBuyNeeded = assets.reduce((s, x) => s + Math.max(0, (x.targetP/100)*newTotal - x.current), 0);
+                if (totalBuyNeeded > cash && cash > 0) {
+                    buyAmount = buyAmount * (cash / totalBuyNeeded);
+                }
+
+                html += `<div class="summary-item"><span>${a.ticker || '???'}</span> <b>+ $${buyAmount.toFixed(2)}</b></div>`;
+            });
+
+            document.getElementById('results').innerHTML = html;
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
